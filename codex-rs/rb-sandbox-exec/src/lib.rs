@@ -195,6 +195,13 @@ pub fn build_sandbox_exec_plan(
             extra_allow_unix_sockets: &[],
         },
     )?;
+    if matches!(network_sandbox_policy, NetworkSandboxPolicy::Enabled) {
+        // Apple's /usr/bin/curl (LibreSSL + Apple x509 trust evaluation) validates
+        // roots in macOS's system trust store through TrustEvaluationAgent.
+        // Only grant this Mach lookup when network access is already enabled.
+        seatbelt_args[1]
+            .push_str("\n(allow mach-lookup (global-name \"com.apple.TrustEvaluationAgent\"))\n");
+    }
     if matches!(
         options.sandbox_policy,
         None | Some(SandboxPolicy::ReadOnly { .. } | SandboxPolicy::WorkspaceWrite { .. })
@@ -478,6 +485,33 @@ mod tests {
         );
         // Full-disk read comes with the codex workspace-write projection.
         assert!(plan.args[1].contains("(allow file-read*)"));
+        assert!(
+            plan.args[1]
+                .contains("(allow mach-lookup (global-name \"com.apple.TrustEvaluationAgent\"))"),
+            "network-enabled profiles must allow TrustEvaluationAgent for Apple TLS trust checks"
+        );
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn network_denied_profile_omits_trust_evaluation_agent() {
+        let workspace = tempfile::tempdir().unwrap();
+        let options = SandboxExecOptions {
+            workspace_root: workspace.path().to_path_buf(),
+            timeout_ms: None,
+            extra_env: vec![],
+            network_mode: NetworkMode::Deny,
+            sandbox_policy: Some(
+                parse_sandbox_policy("{\"type\":\"workspace-write\",\"network_access\":false}")
+                    .unwrap(),
+            ),
+        };
+        let plan = build_sandbox_exec_plan(&options, &["/bin/echo".to_string(), "ok".to_string()])
+            .unwrap();
+        assert!(
+            !plan.args[1].contains("com.apple.TrustEvaluationAgent"),
+            "network-denied profiles must not grant TrustEvaluationAgent"
+        );
     }
 
     #[test]

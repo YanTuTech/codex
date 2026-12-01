@@ -392,6 +392,28 @@ fn print_profile_shows_compiled_policy_without_executing() {
         !workspace.path().join("command-ran-proof.txt").exists(),
         "--print-profile must never execute the command"
     );
+    assert!(
+        !stdout.contains("com.apple.TrustEvaluationAgent"),
+        "network-denied profile must not grant TrustEvaluationAgent"
+    );
+
+    let network_enabled = run_runner(&[
+        "--workspace-root",
+        workspace.path().to_str().unwrap(),
+        "--sandbox-policy",
+        "{\"type\":\"workspace-write\",\"network_access\":true}",
+        "--print-profile",
+        "--",
+        "/usr/bin/true",
+    ])
+    .unwrap();
+    assert!(network_enabled.status.success());
+    let enabled_stdout = String::from_utf8_lossy(&network_enabled.stdout);
+    assert!(
+        enabled_stdout
+            .contains("(allow mach-lookup (global-name \"com.apple.TrustEvaluationAgent\"))"),
+        "network-enabled profile must grant TrustEvaluationAgent"
+    );
 }
 
 #[test]
